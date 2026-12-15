@@ -208,43 +208,60 @@ impl Lava {
             if phase > 0.58 {
                 continue;
             }
-            let drift = (cycle.floor() * 2.7 + seed * 7.).sin();
-            let cx = x * 0.5 - LEFT as f32 + drift * 1.4;
-            let cy = y * 0.5 + PAD as f32 + (0.27 - phase) * 6.;
-            let size = radius * (0.49 + drift * 0.08);
-            let grown = smooth(phase / 0.39);
-            let burst = smooth((phase - 0.39) / 0.19);
-            let radius = size * (0.18 + 0.82 * grown + 0.54 * burst);
+            let angle = cycle.floor() * 2.7 + seed * 7.;
+            let (drift, lean) = angle.sin_cos();
+            let rupture = 0.36 + 0.05 * lean;
+            let grown = smooth(phase / rupture);
+            let burst = smooth((phase - rupture) / (0.58 - rupture));
+            let roll = (angle + phase * 9.).sin();
+            let cx = x * 0.5 - LEFT as f32 + drift * 1.6 + roll * 0.95;
+            let cy = y * 0.5 + PAD as f32 + (0.27 - phase) * (6. + 3. * lean);
+            let size = radius * (0.51 + drift * 0.08);
+            let radius = size * (0.23 + 0.77 * grown + 0.27 * burst);
             let strength = smooth(phase / 0.13) * (1. - burst);
-            let flash = falloff((phase - 0.406) / 0.057);
+            let flash = falloff((phase - rupture - 0.023) / 0.061);
+            let (sin, cos) = (angle + 0.34 * roll).sin_cos();
             let pixels = self.frame.data_mut();
-            let reach = (radius * 1.6 + 2.).ceil() as usize;
+            let reach = (radius * 2.3 + 2.).ceil() as usize;
             for row in cy as usize - reach..=cy as usize + reach {
                 for col in cx as usize - reach..=cx as usize + reach {
                     let i = row * WIDTH + col;
                     let material = &self.surface[i];
                     let dx = (col as f32 - cx) / radius;
                     let dy = (row as f32 - cy) / radius;
-                    let d2 = dx * dx + dy * dy;
-                    if d2 > 2.3 {
+                    // A gas pocket stretches along the flow and pinches at the
+                    // tail. The rock texture breaks up its edge as it opens.
+                    let u = dx * cos + dy * sin;
+                    let v = dy * cos - dx * sin;
+                    let along = u * (0.78 + 0.12 * roll) + 0.19 * v * v;
+                    let across =
+                        v * (1.34 + 0.21 * lean) + 0.26 * (u * 3.4 + phase * 8. + seed).sin();
+                    let crust = 1. - material.opening;
+                    let depth = 1. - along * along - across * across - 0.55 * crust
+                        + 0.24 * (material.warmth - 0.5);
+                    if depth < -0.52 {
                         continue;
                     }
                     let j = i * 4;
                     let alpha = pixels[j + 3] as f32;
-                    // Rock occludes the dome. At high pressure a little more of
-                    // the hot, translucent rim surrounding each seam lights up.
-                    let exposure =
-                        smooth(material.opening * 1.25 + material.warmth * 0.98 * grown - 0.2);
-                    let mix = strength * exposure * smooth((2.3 - d2) * 0.85);
-                    let rim = falloff((d2 - 0.92) / 0.49);
-                    let highlight = falloff(((dx + 0.33).powi(2) + (dy + 0.47).powi(2)) * 5.);
-                    let molten = (0.31 + dy * 0.27 + rim * 0.68 + highlight + flash * 0.69
-                        - burst * 0.35)
-                        .clamp(0., 1.4);
+                    // Only the upstream lip catches light. As the skin breaks,
+                    // incandescent liquid wells up through the fissure beneath.
+                    let exposure = smooth(material.opening + material.warmth * grown * 0.63 - 0.22);
+                    let mix = strength * exposure * smooth((depth + 0.52) * 1.8);
+                    let lip =
+                        falloff((depth - 0.07) / 0.55) * smooth(0.36 + across * 0.82 + u * 0.47);
+                    let skin = smooth(depth) * (1. - flash) * (0.21 + 0.31 * grown);
+                    let molten = (0.19
+                        + 0.34 * material.opening
+                        + lip * 0.54
+                        + flash * (0.39 + 0.36 * smooth(u + 0.45))
+                        - skin
+                        - 0.17 * burst)
+                        .clamp(0., 1.28);
                     let rgb = [
-                        255. * (molten - 0.64).max(0.) + highlight * 95.,
-                        molten * 241.,
-                        158. + molten * 220.,
+                        166. * (molten - 0.78).max(0.),
+                        molten * molten * 218. + 15. * material.warmth,
+                        121. + molten * 340.,
                     ];
                     for (channel, value) in pixels[j..j + 3].iter_mut().zip(rgb) {
                         *channel = (*channel as f32 * (1. - mix) + value.min(alpha) * mix) as u8;

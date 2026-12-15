@@ -2,11 +2,23 @@
 
 A tiny hand on a stick for Windows 11. Point at a slide, tap a detail with a little thock, or draw an arrow during a screen share. The stick swings from below the screen, and the soft shadow pulls in when the fingertip presses down.
 
+**[Download the Windows 11 installer (.msi, x64)](https://github.com/amin3141/tinyhand-windows/releases/download/v0.2.1/TinyHand-0.2.1-x64.msi)** · [Portable executable](https://github.com/amin3141/tinyhand-windows/releases/latest/download/tinyhand-windows.exe)
+
+### Install and launch
+
+Run the MSI, open **Start**, and search for **TinyHand**. To launch it with one click, right-click the search result and choose **Pin to taskbar**. Click the pinned icon again to toggle the pointer. Press **Esc** to return to normal clicking.
+
+### WinGet
+
+While the [community catalog submission](https://github.com/microsoft/winget-pkgs/pulls?q=is%3Apr+amin3141.TinyHand) is pending, use the MSI above. Once WinGet lists TinyHand, install it from a terminal with this command.
+
+```powershell
+winget install --id amin3141.TinyHand --exact --source winget
+```
+
+### Controls
+
 ![Lavender hand on a presentation slide with the Windows pointer toolbar](docs/preview.png)
-
-**[Download TinyHand for Windows 11 (x64)](https://github.com/amin3141/tinyhand-windows/releases/latest/download/tinyhand-windows.exe)**
-
-Run the standalone executable to enter presentation mode. Its artwork and sounds are built in. Press **Esc** to return to your desktop. The tray icon stays available for your next presentation.
 
 | Action | Control |
 | --- | --- |

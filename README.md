@@ -10,7 +10,7 @@ Run the MSI, open **Start**, and search for **TinyHand**. To launch it with one 
 
 ### WinGet
 
-While the [community catalog submission](https://github.com/microsoft/winget-pkgs/pulls?q=is%3Apr+amin3141.TinyHand) is pending, use the MSI above. Once WinGet lists TinyHand, install it from a terminal with this command.
+Once the [WinGet catalog submission](https://github.com/microsoft/winget-pkgs/pull/506674) is approved and indexed, install TinyHand from a terminal with this command. Until then, use the MSI above.
 
 ```powershell
 winget install --id amin3141.TinyHand --exact --source winget

@@ -4,10 +4,84 @@ use std::io::Cursor;
 use tiny_skia::{Pixmap, Point};
 
 #[test]
+fn lava_moves_at_rest_and_responds_immediately_to_a_tap() {
+    let hand = art::hands().iter().find(|h| h.id == "lava").unwrap();
+    let mut sprite = Sprite::load(hand);
+    let render = |sprite: &mut Sprite| {
+        let mut img = Pixmap::new(420, 540).unwrap();
+        sprite.draw(
+            &mut img.as_mut(),
+            hand,
+            Point::from_xy(150., 110.),
+            355.,
+            0.,
+            0.26,
+        );
+        assert!(img
+            .data()
+            .chunks_exact(4)
+            .all(|p| p[..3].iter().all(|v| *v <= p[3])));
+        img
+    };
+    let start = Instant::now();
+    let before = render(&mut sprite);
+    let now = start + Duration::from_millis(700);
+    let lava = sprite.lava.as_mut().unwrap();
+    assert!(lava.advance(now));
+    assert!(!lava.advance(now));
+    let moving = render(&mut sprite);
+    let changed = |a: &Pixmap, b: &Pixmap| {
+        a.data()
+            .iter()
+            .zip(b.data())
+            .filter(|(x, y)| x.abs_diff(**y) > 18)
+            .count()
+    };
+    assert!(changed(&before, &moving) > 600);
+    let lava = sprite.lava.as_mut().unwrap();
+    lava.tap(now, Point::from_xy(150., 110.));
+    assert!(lava.advance(now));
+    assert!(changed(&moving, &render(&mut sprite)) > 90);
+}
+
+#[test]
+fn cached_lava_matches_a_full_redraw_at_the_screen_edge() {
+    let hand = art::hands().iter().find(|h| h.id == "lava").unwrap();
+    let mut sprite = Sprite::load(hand);
+    let mut cached = Pixmap::new(640, 480).unwrap();
+    let mut full = cached.clone();
+    let draw = |sprite: &mut Sprite, img: &mut Pixmap| {
+        img.fill(art::color(0, 1));
+        sprite.draw(
+            &mut img.as_mut(),
+            hand,
+            Point::from_xy(612., 4.),
+            410.,
+            0.,
+            0.18,
+        );
+    };
+    assert!(sprite
+        .lava
+        .as_mut()
+        .unwrap()
+        .refresh(&mut cached.as_mut())
+        .is_none());
+    draw(&mut sprite, &mut cached);
+    let lava = sprite.lava.as_mut().unwrap();
+    lava.advance(Instant::now() + Duration::from_millis(660));
+    let rect = lava.refresh(&mut cached.as_mut()).unwrap();
+    assert!(rect.width() < 200 && rect.height() < 200);
+    lava.invalidate();
+    draw(&mut sprite, &mut full);
+    assert_eq!(cached.data(), full.data());
+}
+
+#[test]
 fn every_hand_reaches_the_target_and_the_rod_reaches_the_edge() {
     let mut canvas = Pixmap::new(960, 540).unwrap();
     for h in art::hands() {
-        let sprite = Sprite::load(h);
+        let mut sprite = Sprite::load(h);
         for tip in [
             Point::from_xy(430., 160.),
             Point::from_xy(40., 450.),

@@ -169,6 +169,7 @@ fn read_hand(path: &Path, name: &str) -> io::Result<Hand> {
         (96 * bh / w.max(bh)).max(1),
     );
     Ok(Hand {
+        id: "custom",
         title: name.to_owned().into(),
         ink: 0x8754f2,
         body: png(body)?,
@@ -191,7 +192,7 @@ mod tests {
         let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/glove/hand.png");
         let hand = read_hand(&input, "Demo glove").unwrap();
         assert_eq!(hand.title, "Demo glove");
-        let sprite = art::Sprite::load(&hand);
+        let mut sprite = art::Sprite::load(&hand);
         let mut scene = Pixmap::new(640, 480).unwrap();
         sprite.draw(
             &mut scene.as_mut(),

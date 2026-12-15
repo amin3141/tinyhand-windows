@@ -21,6 +21,8 @@ Run the standalone executable to enter presentation mode. Its artwork and sounds
 
 ### Customize the pointer
 
+Choose **Lava** under **Pointer style** to watch the magma move beneath the crust. Bubbles form and burst along the seams, even when you hold the pointer still. Tap to send a wave of heat down the finger and scatter sparks from the point of contact.
+
 Choose from 36 hand materials, a glowing laser, three pointer sizes, and 15 tap sounds. To keep a favorite in reach, select it, right-click, and choose **Pin current pointer to toolbar slot**. The five hand slots are customizable. The laser has its own button.
 
 For your own artwork, choose **Import hand from PNG**. Use a transparent PNG with one extended fingertip pointing straight up. A narrow vertical stick beneath the wrist can supply the rod texture. TinyHand can also attach a rod to a hand-only image. Imported hands appear in the gallery. Scroll the mouse wheel inside the gallery to change pages when it holds more than 40 pointers.

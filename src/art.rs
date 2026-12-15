@@ -1,7 +1,9 @@
-use std::borrow::Cow;
+use crate::lava::Lava;
+use std::{borrow::Cow, time::Instant};
 use tiny_skia::*;
 
 pub struct Hand {
+    pub id: &'static str,
     pub title: Cow<'static, str>,
     pub ink: u32,
     pub body: Cow<'static, [u8]>,
@@ -16,6 +18,7 @@ pub struct Hand {
 macro_rules! hand {
     ($id:literal,$name:literal,$color:expr,$x:expr,$y:expr,$wx:expr,$rx:expr,$pad:expr) => {
         Hand {
+            id: $id,
             title: Cow::Borrowed($name),
             ink: $color,
             tip: Point { x: $x, y: $y },
@@ -74,6 +77,7 @@ pub struct Sprite {
     shaft: Pixmap,
     shade: Pixmap,
     shaft_width: f32,
+    pub lava: Option<Lava>,
 }
 impl Sprite {
     pub fn load(hand: &Hand) -> Self {
@@ -108,7 +112,9 @@ impl Sprite {
             .chunks_exact(4)
             .filter(|p| p[3] > 128)
             .count() as f32;
+        let lava = (hand.id == "lava").then(|| Lava::new(&body[1], Instant::now()));
         Self {
+            lava,
             body,
             shaft,
             shade: decode(&hand.shadow),
@@ -117,7 +123,7 @@ impl Sprite {
     }
 
     pub fn draw(
-        &self,
+        &mut self,
         p: &mut PixmapMut,
         hand: &Hand,
         tip: Point,
@@ -186,6 +192,11 @@ impl Sprite {
                 (length + 1.) / self.shaft.height() as f32,
             ),
         );
+        if let Some(lava) = &mut self.lava {
+            let material = relative(-hand.tip.x * scale, -hand.tip.y * scale, scale, scale);
+            lava.draw(p, material, bh * scale);
+            return;
+        }
         let mip = self
             .body
             .iter()

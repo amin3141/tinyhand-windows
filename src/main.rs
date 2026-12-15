@@ -4,6 +4,7 @@ mod art;
 mod audio;
 mod dock;
 mod drawing;
+mod lava;
 mod library;
 mod native;
 mod settings;
@@ -271,6 +272,9 @@ impl App {
         self.end();
         self.held = true;
         self.press = 1.;
+        if let Some(lava) = self.sprite.as_mut().and_then(|sprite| sprite.lava.as_mut()) {
+            lava.tap(Instant::now(), local);
+        }
         SetCapture(hwnd);
         let ink = self.ink();
         self.screens[i].marks.push(Mark::new(local, ink));
@@ -333,6 +337,7 @@ impl App {
                 && !self.held
                 && (now < self.reveal_until || self.gallery.is_some() || dock.near(local));
             let hover = if show_dock { dock.hit(local) } else { None };
+            let ui = hover.is_some() || self.gallery.is_some();
             let gallery_hover = self
                 .gallery
                 .and_then(|page| dock.gallery_hit(local, page, self.library.thumbs.len()));
@@ -351,13 +356,27 @@ impl App {
                 fading |= a < 1.;
                 a > 0.
             });
-            if !(s.dirty
+            let redraw = s.dirty
                 || fading
                 || s.last != target
                 || s.dock_open != show_dock
                 || settling
-                || (active && was_pressed && !self.held))
-            {
+                || (active && was_pressed && !self.held);
+            let mut animated = false;
+            if active && !ui {
+                if let Some(lava) = self.sprite.as_mut().and_then(|sprite| sprite.lava.as_mut()) {
+                    animated = lava.advance(now);
+                    if redraw || show_dock {
+                        lava.invalidate();
+                    } else if animated {
+                        if let Some(region) = lava.refresh(&mut s.canvas()) {
+                            s.present(Some(region))?;
+                            continue;
+                        }
+                    }
+                }
+            }
+            if !redraw && !animated {
                 continue;
             }
             s.dirty = false;
@@ -375,12 +394,11 @@ impl App {
                     m.draw(&mut canvas, now);
                 }
                 if active {
-                    let ui = hover.is_some() || self.gallery.is_some();
                     ARROW.set(ui);
                     pointer(ui);
                     if !ui {
                         let size = SIZES[self.prefs.size];
-                        if let Some(sprite) = &self.sprite {
+                        if let Some(sprite) = &mut self.sprite {
                             sprite.draw(
                                 &mut canvas,
                                 self.library.get(style).unwrap(),
@@ -419,7 +437,7 @@ impl App {
                 }
             }
             s.marks = marks;
-            s.present()?;
+            s.present(None)?;
         }
         Ok(())
     }

@@ -268,7 +268,7 @@ impl Screen {
             unsafe { std::slice::from_raw_parts_mut(self.bits, w as usize * h as usize * 4) };
         PixmapMut::from_bytes(data, w, h).unwrap()
     }
-    pub unsafe fn present(&self) -> io::Result<()> {
+    pub unsafe fn present(&self, region: Option<tiny_skia::IntRect>) -> io::Result<()> {
         let dst = POINT {
             x: self.rect.left,
             y: self.rect.top,
@@ -283,18 +283,25 @@ impl Screen {
             SourceConstantAlpha: 255,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        if UpdateLayeredWindow(
-            self.hwnd,
-            null_mut(),
-            &dst,
-            &size,
-            self.dc,
-            &POINT { x: 0, y: 0 },
-            0,
-            &blend,
-            ULW_ALPHA,
-        ) == 0
-        {
+        let dirty = region.map(|r| RECT {
+            left: r.left(),
+            top: r.top(),
+            right: r.right(),
+            bottom: r.bottom(),
+        });
+        let src = POINT { x: 0, y: 0 };
+        let info = UPDATELAYEREDWINDOWINFO {
+            cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            pptDst: &dst,
+            psize: &size,
+            hdcSrc: self.dc,
+            pptSrc: &src,
+            pblend: &blend,
+            dwFlags: ULW_ALPHA,
+            prcDirty: dirty.as_ref().map_or(null(), std::ptr::from_ref),
+            ..zeroed()
+        };
+        if UpdateLayeredWindowIndirect(self.hwnd, &info) == 0 {
             Err(io::Error::last_os_error())
         } else {
             Ok(())

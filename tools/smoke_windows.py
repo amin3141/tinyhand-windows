@@ -68,7 +68,7 @@ def smoke(exe, temp):
     os.environ["LOCALAPPDATA"] = temp
     settings = Path(temp, "TinyHand Windows", "settings.txt")
     settings.parent.mkdir()
-    settings.write_text("audible=0\n", encoding="utf8")
+    settings.write_text("audible=0\nstyle=27\n", encoding="utf8")  # Lava
     overlay = lambda: find("TinyHand.Windows.Overlay.v1", None)
     try:
         check(create_process(str(exe), c.create_unicode_buffer(subprocess.list2cmdline([str(exe)])),
@@ -76,6 +76,9 @@ def smoke(exe, temp):
         owner = until(lambda: find("TinyHand.Windows.Controller.v1", None), "controller startup")
         window = until(overlay, "initial presenter overlay")
         until(lambda: api(user, "IsWindowVisible", w.BOOL, w.HWND)(window), "presenter visibility")
+        # Allow the toolbar to retract, then exercise partial redraws at rest.
+        time.sleep(3.4)
+        assert overlay() == window, "animated overlay exited while idle"
         rect = w.RECT()
         check(api(user, "GetWindowRect", w.BOOL, w.HWND, c.POINTER(w.RECT))(window, c.byref(rect)))
         assert rect.right > rect.left and rect.bottom > rect.top
@@ -94,6 +97,10 @@ def smoke(exe, temp):
 
         # On multi-monitor machines the first window may be on an inactive display.
         if rect.left <= 0 < rect.right and rect.top <= 0 < rect.bottom:
+            check(post(owner, 0x312, 1, 0))
+            until(lambda: not overlay(), "hide the animated pointer")
+            check(post(owner, 0x312, 1, 0))
+            window = until(overlay, "restore the toolbar")
             click(67, 27)
             until(lambda: "style=1\n" in settings.read_text(), "dock selection")
             click(7 + 6 * 41 + 19, 27)

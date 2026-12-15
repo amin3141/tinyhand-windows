@@ -303,6 +303,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "glam"
+version = "0.30.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9"
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -860,11 +866,13 @@ dependencies = [
 
 [[package]]
 name = "tinyhand-windows"
-version = "0.2.1"
+version = "0.3.2"
 dependencies = [
+ "glam",
  "image",
  "rodio",
  "tiny-skia",
+ "windows",
  "windows-sys 0.59.0",
  "winresource",
 ]

@@ -1,5 +1,5 @@
-use crate::lava::Lava;
-use std::{borrow::Cow, time::Instant};
+use crate::animation::Animation;
+use std::borrow::Cow;
 use tiny_skia::*;
 
 pub struct Hand {
@@ -77,9 +77,41 @@ pub struct Sprite {
     shaft: Pixmap,
     shade: Pixmap,
     shaft_width: f32,
-    pub lava: Option<Lava>,
+    pub animation: Option<Animation>,
 }
+pub struct Placement {
+    tip: Point,
+    scale: f32,
+    side: f32,
+    axial: f32,
+    press: f32,
+    pub up: [f32; 2],
+}
+
 impl Sprite {
+    pub fn advance(
+        &mut self,
+        now: std::time::Instant,
+        lean: f32,
+        invalidate: bool,
+        up: [f32; 2],
+    ) -> bool {
+        let Some(animation) = &mut self.animation else {
+            return false;
+        };
+        if invalidate {
+            animation.invalidate();
+        }
+        match animation.advance(now, lean, up) {
+            Ok(changed) => changed,
+            Err(_) => {
+                // Keep pointing with the bundled sprite if the GPU is lost.
+                self.animation = None;
+                true
+            }
+        }
+    }
+
     pub fn load(hand: &Hand) -> Self {
         let mut body = vec![decode(&hand.body)];
         // Area-filtered levels keep fine materials stable as the stick rotates.
@@ -112,9 +144,9 @@ impl Sprite {
             .chunks_exact(4)
             .filter(|p| p[3] > 128)
             .count() as f32;
-        let lava = (hand.id == "lava").then(|| Lava::new(&body[1], Instant::now()));
+        let animation = Animation::new(hand.id, &body);
         Self {
-            lava,
+            animation,
             body,
             shaft,
             shade: decode(&hand.shadow),
@@ -122,16 +154,15 @@ impl Sprite {
         }
     }
 
-    pub fn draw(
-        &mut self,
-        p: &mut PixmapMut,
+    pub fn placement(
+        &self,
+        h: f32,
         hand: &Hand,
         tip: Point,
         grip_x: f32,
         press: f32,
         size: f32,
-    ) {
-        let h = p.height() as f32;
+    ) -> Placement {
         let grip = Point::from_xy(grip_x, h * 1.12);
         let scale = h * size * (1.0 - 0.06 * press) / self.body[0].height() as f32;
         let side = (hand.tip.x - hand.wrist_x) * scale;
@@ -142,9 +173,51 @@ impl Sprite {
         // fingertip exactly on the target even on asymmetrical hands.
         let angle = dy.atan2(dx) - (-axial).atan2(side);
         let (s, c) = angle.sin_cos();
+        // Screen up expressed in the mesh's XY plane (positive Y points up).
+        Placement {
+            tip,
+            scale,
+            side,
+            axial,
+            press,
+            up: [-s, c],
+        }
+    }
+
+    #[cfg(test)]
+    pub fn draw(
+        &mut self,
+        p: &mut PixmapMut,
+        hand: &Hand,
+        tip: Point,
+        grip_x: f32,
+        press: f32,
+        size: f32,
+    ) {
+        let placement = self.placement(p.height() as f32, hand, tip, grip_x, press, size);
+        self.draw_placed(p, hand, placement);
+    }
+
+    pub fn draw_placed(&mut self, p: &mut PixmapMut, hand: &Hand, placement: Placement) {
+        let Placement {
+            tip,
+            scale,
+            side,
+            axial,
+            press,
+            up: [neg_s, c],
+        } = placement;
+        let h = p.height() as f32;
+        let s = -neg_s;
         let base = Transform::from_row(c, s, -s, c, tip.x, tip.y);
         let relative = |x, y, sx, sy| base.pre_translate(x, y).pre_scale(sx, sy);
-        let wrist_y = (self.body[0].height() as f32 - 1. - hand.tip.y) * scale;
+        // Allow the Monster cuff to slide up the stick during a press.
+        let overlap = if self.animation.as_ref().is_some_and(Animation::casts_shadow) {
+            105.
+        } else {
+            0.
+        };
+        let wrist_y = (self.body[0].height() as f32 - 1. - hand.tip.y - overlap) * scale;
         let length = (axial - wrist_y).max(1.);
         let lift = h * 0.06 * (1. - 0.8 * press);
         let shade_tf = Transform::from_translate(lift * 0.6, lift).pre_concat(base);
@@ -181,7 +254,9 @@ impl Sprite {
                 (bw + 2. * hand.pad) * scale / self.shade.width() as f32,
                 (bh + 2. * hand.pad) * scale / self.shade.height() as f32,
             );
-        blit(p, &self.shade, shadow_tf);
+        if !self.animation.as_ref().is_some_and(Animation::casts_shadow) {
+            blit(p, &self.shade, shadow_tf);
+        }
         blit(
             p,
             &self.shaft,
@@ -192,9 +267,9 @@ impl Sprite {
                 (length + 1.) / self.shaft.height() as f32,
             ),
         );
-        if let Some(lava) = &mut self.lava {
+        if let Some(animation) = &mut self.animation {
             let material = relative(-hand.tip.x * scale, -hand.tip.y * scale, scale, scale);
-            lava.draw(p, material, bh * scale);
+            animation.draw(p, material, bh * scale, lift);
             return;
         }
         let mip = self

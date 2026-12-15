@@ -47,7 +47,7 @@ def until(test, label):
     raise AssertionError(label)
 
 
-def smoke(exe, temp):
+def smoke(exe, temp, style):
     api(user, "SetProcessDpiAwarenessContext", w.BOOL, w.HANDLE)(-4)
     name = f"TinyHand-test-{os.getpid()}"
     create = api(user, "CreateDesktopW", w.HANDLE, w.LPCWSTR, c.c_void_p, c.c_void_p, w.DWORD, w.DWORD, c.c_void_p)
@@ -68,7 +68,7 @@ def smoke(exe, temp):
     os.environ["LOCALAPPDATA"] = temp
     settings = Path(temp, "TinyHand Windows", "settings.txt")
     settings.parent.mkdir()
-    settings.write_text("audible=0\nstyle=27\n", encoding="utf8")  # Lava
+    settings.write_text(f"audible=0\nstyle={style}\n", encoding="utf8")
     overlay = lambda: find("TinyHand.Windows.Overlay.v1", None)
     try:
         check(create_process(str(exe), c.create_unicode_buffer(subprocess.list2cmdline([str(exe)])),
@@ -83,6 +83,19 @@ def smoke(exe, temp):
         check(api(user, "GetWindowRect", w.BOOL, w.HWND, c.POINTER(w.RECT))(window, c.byref(rect)))
         assert rect.right > rect.left and rect.bottom > rect.top
         xy = lambda x, y: (round(y) << 16) | (round(x) & 65535)
+        check(post(window, 0x201, 1, xy(120, 120)))
+        time.sleep(.13)
+        if style == 25:
+            # Exercise a held stroke past the original timed tap and wait at rest.
+            for i in range(1, 21):
+                check(post(window, 0x200, 1, xy(120 + i * 4, 120 + i * 2)))
+                time.sleep(.025)
+            time.sleep(.3)
+            check(post(window, 0x202, 0, xy(200, 160)))
+        else:
+            check(post(window, 0x202, 0, xy(120, 120)))
+        time.sleep(.4)
+        assert overlay() == window, "animated overlay exited on tap"
         # Choose the second hand through the real dock and the seventh style
         # through the gallery, then read the preference written by the app.
         scale = api(user, "GetDpiForWindow", w.UINT, w.HWND)(window) / 96
@@ -133,6 +146,7 @@ def smoke(exe, temp):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as temp:
-        smoke(Path(sys.argv[1]).resolve(), temp)
+    for style in (27, 25):  # Lava, Monster
+        with tempfile.TemporaryDirectory() as temp:
+            smoke(Path(sys.argv[1]).resolve(), temp, style)
     print("Windows desktop smoke test passed.")

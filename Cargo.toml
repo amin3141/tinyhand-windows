@@ -1,11 +1,16 @@
 [package]
 name = "tinyhand-windows"
-version = "0.2.1"
+version = "0.3.2"
 edition = "2021"
 license = "MIT"
 description = "A tiny hand on a stick for Windows presentations"
 
 [dependencies]
+glam = "0.30"
+windows = { version = "0.54", features = [
+  "Win32_Foundation", "Win32_Graphics_Direct3D_Fxc",
+  "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi_Common",
+] }
 rodio = { version = "0.20", default-features = false, features = ["wav"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 tiny-skia = "0.11.4"

@@ -2,7 +2,7 @@
 
 A tiny hand on a stick for Windows 11. Point at a slide, tap a detail with a little thock, or draw an arrow during a screen share. The stick swings from below the screen, and the soft shadow pulls in when the fingertip presses down.
 
-**[Download the Windows 11 installer (.msi, x64)](https://github.com/amin3141/tinyhand-windows/releases/download/v0.2.1/TinyHand-0.2.1-x64.msi)** · [Portable executable](https://github.com/amin3141/tinyhand-windows/releases/latest/download/tinyhand-windows.exe)
+**[Download the Windows 11 installer (.msi, x64)](https://github.com/amin3141/tinyhand-windows/releases/download/v0.3.2/TinyHand-0.3.2-x64.msi)** · [Portable executable](https://github.com/amin3141/tinyhand-windows/releases/latest/download/tinyhand-windows.exe)
 
 ### Install and launch
 
@@ -33,6 +33,8 @@ winget install --id amin3141.TinyHand --exact --source winget
 
 ### Customize the pointer
 
+Choose **Monster** under **Pointer style** to try the 3D hand. Hold the left mouse button to curl the finger toward the screen and drag to draw with the tip of its amber claw. The other knuckles flex, vapor drifts toward you, and gnats scatter when you tap. The animation uses Direct3D 11. If the renderer is unavailable, TinyHand uses the original Monster artwork.
+
 Choose **Lava** under **Pointer style** to watch the magma move beneath the crust. Bubbles form and burst along the seams, even when you hold the pointer still. Tap to send a wave of heat down the finger and scatter sparks from the point of contact.
 
 Choose from 36 hand materials, a glowing laser, three pointer sizes, and 15 tap sounds. To keep a favorite in reach, select it, right-click, and choose **Pin current pointer to toolbar slot**. The five hand slots are customizable. The laser has its own button.
@@ -50,6 +52,8 @@ cargo build --release --locked
 cargo test --release --locked
 .\target\release\tinyhand-windows.exe
 ```
+
+On a Windows PC with Direct3D 11 hardware, run `cargo test --release --locked monster -- --include-ignored` to check the animated hand, nail position during a drag, and vapor at different angles.
 
 The Windows smoke test launches the packaged executable on a separate desktop, exercises its message loop, and checks that it exits cleanly.
 

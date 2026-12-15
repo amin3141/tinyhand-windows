@@ -26,9 +26,9 @@ fn lava_moves_at_rest_and_responds_immediately_to_a_tap() {
     let start = Instant::now();
     let before = render(&mut sprite);
     let now = start + Duration::from_millis(700);
-    let lava = sprite.lava.as_mut().unwrap();
-    assert!(lava.advance(now));
-    assert!(!lava.advance(now));
+    let lava = sprite.animation.as_mut().unwrap();
+    assert!(lava.advance(now, 0., [0., 1.]).unwrap());
+    assert!(!lava.advance(now, 0., [0., 1.]).unwrap());
     let moving = render(&mut sprite);
     let changed = |a: &Pixmap, b: &Pixmap| {
         a.data()
@@ -38,15 +38,155 @@ fn lava_moves_at_rest_and_responds_immediately_to_a_tap() {
             .count()
     };
     assert!(changed(&before, &moving) > 600);
-    let lava = sprite.lava.as_mut().unwrap();
+    let lava = sprite.animation.as_mut().unwrap();
     lava.tap(now, Point::from_xy(150., 110.));
-    assert!(lava.advance(now));
+    assert!(lava.advance(now, 0., [0., 1.]).unwrap());
     assert!(changed(&moving, &render(&mut sprite)) > 90);
 }
 
 #[test]
 fn cached_lava_matches_a_full_redraw_at_the_screen_edge() {
-    let hand = art::hands().iter().find(|h| h.id == "lava").unwrap();
+    compare_cached_redraw("lava");
+}
+
+#[test]
+#[ignore = "requires Direct3D 11 hardware"]
+fn cached_monster_and_shadow_match_full_redraw() {
+    compare_cached_redraw("monster");
+}
+
+#[test]
+#[ignore = "requires Direct3D 11 hardware"]
+fn monster_tap_at_presentation_size() {
+    let hand = art::hands().iter().find(|h| h.id == "monster").unwrap();
+    let mut sprite = Sprite::load(hand);
+    assert!(sprite.animation.is_some());
+    let start = Instant::now();
+    let tip = Point::from_xy(210., 245.);
+    let mut img = Pixmap::new(600, 1080).unwrap();
+    for ms in [0, 120, 500, 5000, 5300] {
+        let now = start + Duration::from_millis(ms);
+        if ms == 0 {
+            sprite.animation.as_mut().unwrap().tap(now, tip);
+        }
+        if ms == 5000 {
+            sprite.animation.as_mut().unwrap().release(now);
+        }
+        let pose = sprite.placement(
+            1080.,
+            hand,
+            tip,
+            540.,
+            if ms <= 5000 { 1. } else { 0. },
+            SIZES[2],
+        );
+        sprite.advance(now, 0., true, pose.up);
+        img.fill(tiny_skia::Color::TRANSPARENT);
+        sprite.draw_placed(&mut img.as_mut(), hand, pose);
+        assert!(img
+            .data()
+            .chunks_exact(4)
+            .all(|p| p[..3].iter().all(|v| *v <= p[3])));
+        assert!((243..250).any(|y| (206..215).any(|x| img.pixel(x, y).unwrap().alpha() > 145)));
+        if let Some(dir) = std::env::var_os("MONSTER_FRAMES") {
+            for px in img.data_mut().chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            img.save_png(std::path::PathBuf::from(dir).join(format!("pointer-{ms}.png")))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Direct3D 11 hardware"]
+fn monster_steam_rises_at_opposite_tilts() {
+    let hand = art::hands().iter().find(|h| h.id == "monster").unwrap();
+    let mut sprite = Sprite::load(hand);
+    let mut img = Pixmap::new(800, 680).unwrap();
+    let start = Instant::now();
+    let dir = std::env::var_os("MONSTER_TILT_FRAMES");
+    let count: i32 = 240;
+    let mut stroke = None;
+    for i in 0..count {
+        let now = start + Duration::from_secs_f32((i + 1) as f32 / 30.);
+        let angle = 0.88 * (std::f32::consts::PI * i as f32 / (count - 1) as f32).cos();
+        let tip = Point::from_xy(370. + 174. * angle.sin(), 370. - 180. * angle.cos());
+        let grip = tip.x - (680. * 1.12 - tip.y) * angle.tan();
+        if i == 36 {
+            sprite.animation.as_mut().unwrap().tap(now, tip);
+            stroke = Some(Mark::new(tip, hand.ink));
+        }
+        if let Some(mark) = &mut stroke {
+            if i <= 196 {
+                mark.extend(tip);
+            }
+            if i == 196 {
+                mark.ended = Some(now);
+            }
+        }
+        if i == 196 {
+            sprite.animation.as_mut().unwrap().release(now);
+        }
+        let press = if i < 36 {
+            0.
+        } else {
+            0.82f32.powi(2 * (i - 196).max(0))
+        };
+        let pose = sprite.placement(680., hand, tip, grip, press, 0.57);
+        assert!(sprite.advance(now, 0., true, pose.up));
+        img.fill(tiny_skia::Color::TRANSPARENT);
+        if let Some(mark) = &stroke {
+            mark.draw(&mut img.as_mut(), now);
+        }
+        sprite.draw_placed(&mut img.as_mut(), hand, pose);
+        if (36..=196).contains(&i) {
+            let end = stroke.as_ref().unwrap().tip();
+            let (x, y) = (end.x.round() as u32, end.y.round() as u32);
+            let amber = (x - 3..=x + 3).any(|u| {
+                (y - 3..=y + 3).any(|v| {
+                    let pixel = img.pixel(u, v).unwrap();
+                    pixel.blue() > 180 && pixel.green() < 230 && pixel.red() < 145
+                })
+            });
+            assert!(amber, "no visible nail at ink endpoint in frame {i}");
+        }
+        if i == 0 || i == count - 1 {
+            // Above the palm, vapor has low alpha and a green tint. Exclude
+            // the dark shadow, solid fingers and opaque edges.
+            let vapor = |a: u32, b: u32| {
+                (a..b)
+                    .map(|y| {
+                        (150..650)
+                            .filter(|&x| {
+                                let p = img.pixel(x, y).unwrap();
+                                (12..120).contains(&p.alpha())
+                                    && p.green() > p.blue()
+                                    && p.blue() > p.red()
+                            })
+                            .count()
+                    })
+                    .sum::<usize>()
+            };
+            let above = vapor(30, 245);
+            let below = vapor(485, 680);
+            assert!(
+                above > 1000 && above > below * 3,
+                "tilt {angle}: {above} above, {below} below"
+            );
+        }
+        if let Some(dir) = &dir {
+            for px in img.data_mut().chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            img.save_png(std::path::PathBuf::from(dir).join(format!("tilt-{i:03}.png")))
+                .unwrap();
+        }
+    }
+}
+
+fn compare_cached_redraw(id: &str) {
+    let hand = art::hands().iter().find(|h| h.id == id).unwrap();
     let mut sprite = Sprite::load(hand);
     let mut cached = Pixmap::new(640, 480).unwrap();
     let mut full = cached.clone();
@@ -62,19 +202,24 @@ fn cached_lava_matches_a_full_redraw_at_the_screen_edge() {
         );
     };
     assert!(sprite
-        .lava
+        .animation
         .as_mut()
         .unwrap()
         .refresh(&mut cached.as_mut())
         .is_none());
     draw(&mut sprite, &mut cached);
-    let lava = sprite.lava.as_mut().unwrap();
-    lava.advance(Instant::now() + Duration::from_millis(660));
-    let rect = lava.refresh(&mut cached.as_mut()).unwrap();
+    let animation = sprite.animation.as_mut().unwrap();
+    animation
+        .advance(Instant::now() + Duration::from_millis(660), 0., [0., 1.])
+        .unwrap();
+    let rect = animation.refresh(&mut cached.as_mut()).unwrap();
     assert!(rect.width() < 200 && rect.height() < 200);
-    lava.invalidate();
+    animation.invalidate();
     draw(&mut sprite, &mut full);
-    assert_eq!(cached.data(), full.data());
+    assert!(
+        cached.data() == full.data(),
+        "cached {id} differs from full redraw"
+    );
 }
 
 #[test]

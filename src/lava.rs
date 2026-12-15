@@ -1,8 +1,11 @@
 //! Local illumination and convection for the built-in volcanic hand.
-use crate::art::{blit, color, line};
+use crate::{
+    animation::Patch,
+    art::{color, line},
+};
 use image::{imageops, GrayImage, Luma};
 use std::time::Instant;
-use tiny_skia::{IntRect, PathBuilder, Pixmap, PixmapMut, Point, Transform};
+use tiny_skia::{PathBuilder, Pixmap, PixmapMut, Point, Transform};
 
 // Crop the transparent sides of the 510 x 271 mip, with room for light spill
 // on every edge. Geometry and vent positions use the original artwork's units.
@@ -21,23 +24,13 @@ struct Surface {
 
 pub struct Lava {
     rock: Pixmap,
-    frame: Pixmap,
+    pub frame: Pixmap,
     surface: Vec<Surface>,
     start: Instant,
     last_tick: Option<u64>,
     last_tap: Option<Instant>,
     tap_age: f32,
     origin: Point,
-    backdrop: Option<Backdrop>,
-    capture_backdrop: bool,
-}
-
-// Only the hand changes when the pointer is at rest. Save the composited
-// background under its footprint, including any ink, stick and shadow.
-struct Backdrop {
-    bounds: IntRect,
-    pixels: Pixmap,
-    transform: Transform,
 }
 
 fn smooth(x: f32) -> f32 {
@@ -96,8 +89,6 @@ impl Lava {
             last_tap: None,
             tap_age: f32::INFINITY,
             origin: Point::from_xy(0., 0.),
-            backdrop: None,
-            capture_backdrop: false,
         };
         lava.advance(start);
         lava
@@ -271,53 +262,17 @@ impl Lava {
         }
     }
 
-    pub fn invalidate(&mut self) {
-        self.backdrop = None;
-        self.capture_backdrop = false;
-    }
-
-    pub fn refresh(&mut self, canvas: &mut PixmapMut) -> Option<IntRect> {
-        let Some(backdrop) = &self.backdrop else {
-            self.capture_backdrop = true;
-            return None;
-        };
-        let rect = backdrop.bounds;
-        let stride = canvas.width() as usize * 4;
-        let width = rect.width() as usize * 4;
-        for (row, bytes) in backdrop.pixels.data().chunks_exact(width).enumerate() {
-            let offset = (rect.y() as usize + row) * stride + rect.x() as usize * 4;
-            canvas.data_mut()[offset..offset + width].copy_from_slice(bytes);
-        }
-        blit(canvas, &self.frame, backdrop.transform);
-        Some(rect)
-    }
-
-    pub fn draw(&mut self, canvas: &mut PixmapMut, transform: Transform, height: f32) {
+    pub fn draw(
+        &self,
+        canvas: &mut PixmapMut,
+        patch: &mut Patch,
+        transform: Transform,
+        height: f32,
+    ) {
         let tf = transform
             .pre_translate(2. * LEFT as f32, -2. * PAD as f32)
             .pre_scale(2., 2.);
-        if self.capture_backdrop && self.tap_age >= 0.65 {
-            let mut corners = [
-                Point::from_xy(0., 0.),
-                Point::from_xy(WIDTH as f32, 0.),
-                Point::from_xy(0., HEIGHT as f32),
-                Point::from_xy(WIDTH as f32, HEIGHT as f32),
-            ];
-            tf.map_points(&mut corners);
-            let screen = IntRect::from_xywh(0, 0, canvas.width(), canvas.height()).unwrap();
-            let area = tiny_skia::Rect::from_points(&corners)
-                .and_then(|r| r.outset(2., 2.))
-                .and_then(|r| r.round_out())
-                .and_then(|r| r.intersect(&screen));
-            self.backdrop = area.and_then(|bounds| {
-                Some(Backdrop {
-                    bounds,
-                    pixels: canvas.as_ref().clone_rect(bounds)?,
-                    transform: tf,
-                })
-            });
-        }
-        blit(canvas, &self.frame, tf);
+        patch.draw(canvas, &self.frame, tf, self.tap_age >= 0.65, None);
         // The stick turns with the cursor. Detached sparks rise in screen space.
         if self.tap_age < 0.65 {
             for i in 0..9 {

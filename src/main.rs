@@ -1,11 +1,13 @@
 #![windows_subsystem = "windows"]
 
+mod animation;
 mod art;
 mod audio;
 mod dock;
 mod drawing;
 mod lava;
 mod library;
+mod monster;
 mod native;
 mod settings;
 #[cfg(test)]
@@ -272,8 +274,12 @@ impl App {
         self.end();
         self.held = true;
         self.press = 1.;
-        if let Some(lava) = self.sprite.as_mut().and_then(|sprite| sprite.lava.as_mut()) {
-            lava.tap(Instant::now(), local);
+        if let Some(animation) = self
+            .sprite
+            .as_mut()
+            .and_then(|sprite| sprite.animation.as_mut())
+        {
+            animation.tap(Instant::now(), local);
         }
         SetCapture(hwnd);
         let ink = self.ink();
@@ -314,6 +320,9 @@ impl App {
         self.finish_mark();
         if self.held {
             self.held = false;
+            if let Some(animation) = self.sprite.as_mut().and_then(|s| s.animation.as_mut()) {
+                animation.release(Instant::now());
+            }
             ReleaseCapture();
             self.dirty();
         }
@@ -329,9 +338,16 @@ impl App {
             }
         }
         let style = self.prefs.style;
-        for s in &mut self.screens {
-            let local = s.local(pt);
-            let active = s.contains(pt);
+        // The global cursor can be ahead of the queued mouse messages. Draw
+        // the pointer and the end of the stroke from the same input sample.
+        let ink_tip = self
+            .drawing
+            .and_then(|i| self.screens[i].marks.last().map(|m| (i, m.tip())));
+        for (index, s) in self.screens.iter_mut().enumerate() {
+            let (active, local) = match ink_tip {
+                Some((i, tip)) if i == index => (true, tip),
+                _ => (ink_tip.is_none() && s.contains(pt), s.local(pt)),
+            };
             let dock = s.dock();
             let show_dock = active
                 && !self.held
@@ -362,27 +378,45 @@ impl App {
                 || s.dock_open != show_dock
                 || settling
                 || (active && was_pressed && !self.held);
-            let mut animated = false;
-            if active && !ui {
-                if let Some(lava) = self.sprite.as_mut().and_then(|sprite| sprite.lava.as_mut()) {
-                    animated = lava.advance(now);
-                    if redraw || show_dock {
-                        lava.invalidate();
-                    } else if animated {
-                        if let Some(region) = lava.refresh(&mut s.canvas()) {
-                            s.present(Some(region))?;
-                            continue;
-                        }
-                    }
-                }
-            }
+            let lean = (goal - s.grip) / (s.w() as f32 * 0.22);
+            let placement = self
+                .sprite
+                .as_ref()
+                .filter(|_| active && !ui)
+                .map(|sprite| {
+                    sprite.placement(
+                        s.h() as f32,
+                        self.library.get(style).unwrap(),
+                        local,
+                        s.grip,
+                        self.press,
+                        SIZES[self.prefs.size],
+                    )
+                });
+            let animated =
+                self.sprite
+                    .as_mut()
+                    .zip(placement.as_ref())
+                    .is_some_and(|(sprite, pose)| {
+                        sprite.advance(now, lean, redraw || show_dock, pose.up)
+                    });
             if !redraw && !animated {
                 continue;
+            }
+            if !redraw && !show_dock {
+                let region = self
+                    .sprite
+                    .as_mut()
+                    .and_then(|sprite| sprite.animation.as_mut())
+                    .and_then(|animation| animation.refresh(&mut s.canvas()));
+                if let Some(region) = region {
+                    s.present(Some(region))?;
+                    continue;
+                }
             }
             s.dirty = false;
             s.last = target;
             s.dock_open = show_dock;
-            let grip = s.grip;
             let height = s.h() as f32;
             let marks = std::mem::take(&mut s.marks);
             {
@@ -398,15 +432,8 @@ impl App {
                     pointer(ui);
                     if !ui {
                         let size = SIZES[self.prefs.size];
-                        if let Some(sprite) = &mut self.sprite {
-                            sprite.draw(
-                                &mut canvas,
-                                self.library.get(style).unwrap(),
-                                local,
-                                grip,
-                                self.press,
-                                size,
-                            );
+                        if let Some((sprite, pose)) = self.sprite.as_mut().zip(placement) {
+                            sprite.draw_placed(&mut canvas, self.library.get(style).unwrap(), pose);
                         } else {
                             art::laser(
                                 &mut canvas,

@@ -18,9 +18,12 @@ impl Mark {
         }
     }
     pub fn extend(&mut self, pt: Point) {
-        if self.points.last().unwrap().distance(pt) >= 1.5 {
+        if self.tip() != pt {
             self.points.push(pt);
         }
+    }
+    pub fn tip(&self) -> Point {
+        *self.points.last().unwrap()
     }
     pub fn alpha(&self, now: Instant) -> f32 {
         self.ended.map_or(1., |t| {
@@ -38,7 +41,7 @@ impl Mark {
             let (a, z) = (pair[0], pair[1]);
             b.quad_to(a.x, a.y, (a.x + z.x) * 0.5, (a.y + z.y) * 0.5);
         }
-        let end = *self.points.last().unwrap();
+        let end = self.tip();
         b.line_to(end.x, end.y);
         let width = (canvas.height() as f32 * 0.0055).max(3.);
         if self.arrow {

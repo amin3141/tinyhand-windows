@@ -4,6 +4,174 @@ use std::io::Cursor;
 use tiny_skia::{Pixmap, Point};
 
 #[test]
+fn water_trail_settles_and_fades() {
+    let now = Instant::now();
+    let mut mark = Mark::water(Point::from_xy(54., 75.), now);
+    let mut img = Pixmap::new(360, 150).unwrap();
+    mark.draw(&mut img.as_mut(), now + Duration::from_millis(120));
+    assert!(img.data().iter().any(|&v| v > 60));
+    mark.extend(Point::from_xy(260., 68.));
+    mark.ended = Some(now + Duration::from_millis(500));
+    mark.arrow = true;
+    let settled = now + Duration::from_secs(2);
+    assert!(mark.animating(now + Duration::from_secs(1)));
+    assert!(!mark.animating(settled));
+    img.fill(tiny_skia::Color::TRANSPARENT);
+    mark.draw(&mut img.as_mut(), settled);
+    assert!(img.pixel(260, 68).unwrap().alpha() > 120);
+    // No droplets or extra rings around a settled stroke.
+    for y in 0..img.height() {
+        for x in 60..225 {
+            let center = 75. - (x as f32 - 54.) * 7. / 206.;
+            if (y as f32 - center).abs() > 3.5 {
+                assert_eq!(img.pixel(x, y).unwrap().alpha(), 0);
+            }
+        }
+    }
+    assert!(img
+        .data()
+        .chunks_exact(4)
+        .all(|p| p[..3].iter().all(|v| *v <= p[3])));
+    img.fill(tiny_skia::Color::TRANSPARENT);
+    mark.draw(&mut img.as_mut(), now + Duration::from_secs(5));
+    assert!(img.data().iter().all(|&v| v == 0));
+}
+
+impl crate::water::Background for Pixmap {
+    fn size(&self) -> (u32, u32) {
+        (self.width(), self.height())
+    }
+    fn read(&mut self, area: tiny_skia::IntRect, pixels: &mut [u8]) -> bool {
+        pixels.copy_from_slice(self.as_ref().clone_rect(area).unwrap().data());
+        true
+    }
+}
+
+// A synthetic desktop gives visible contours to refract without ever saving a user's screen.
+fn sample_slide() -> Pixmap {
+    let mut slide = Pixmap::new(960, 720).unwrap();
+    for (i, px) in slide.data_mut().chunks_exact_mut(4).enumerate() {
+        let x = (i % 960) as f32;
+        let y = (i / 960) as f32;
+        let f = (x / 960. + y / 720. * 0.45).min(1.);
+        let mut rgb = [23. + f * 58., 33. + f * 29., 55. + f * 30.];
+        let ridge = 318. + 66. * (x * 0.0078).sin();
+        let circle = ((x - 635.).powi(2) + (y - 265.).powi(2)).sqrt();
+        if circle < 135. {
+            rgb = [248., 186. - (y - 125.) * 0.21, 117.];
+        }
+        if y > ridge {
+            rgb = [39., 87. - f * 20., 98. - f * 18.];
+        }
+        let line = (y - ridge + 15. * (x * 0.015 + y * 0.003).cos()).rem_euclid(25.);
+        if y > ridge + 15. && line < 2.5 {
+            rgb = [154., 185., 177.];
+        }
+        if y < ridge && circle > 135. && (x % 64. < 1.6 || y % 64. < 1.6) {
+            rgb = [93., 101., 124.];
+        }
+        px.copy_from_slice(&[rgb[2] as u8, rgb[1] as u8, rgb[0] as u8, 255]);
+    }
+    slide
+}
+
+#[test]
+#[ignore = "requires Direct3D 11 hardware"]
+fn water_drawing_preview() {
+    let hand = art::hands().iter().find(|h| h.id == "water").unwrap();
+    let mut sprite = Sprite::load(hand);
+    assert!(sprite.animation.is_some());
+    let start = Instant::now();
+    let dir = std::env::var_os("WATER_FRAMES");
+    let mut mark = None;
+    let mut img = Pixmap::new(960, 720).unwrap();
+    let mut slide = sample_slide();
+    let mut grip = 490.;
+    for i in 0..270 {
+        let now = start + Duration::from_secs_f32((i + 1) as f32 / 30.);
+        let smooth = |t: f32| {
+            let f = t.clamp(0., 1.);
+            f * f * (3. - 2. * f)
+        };
+        let f = i as f32;
+        let reach = smooth((f - 24.) / 28.);
+        let travel = smooth((f - 58.) / 88.);
+        // A brisk reversal and hard stop, followed by time for the swell
+        // to cross the palm and settle while the pointer stays still.
+        let retreat = smooth((f - 154.) / 8.);
+        let flick = smooth((f - 170.) / 4.) - smooth((f - 174.) / 5.);
+        let tip = Point::from_xy(
+            357. - 221. * reach + 553. * travel - 314. * retreat - 236. * flick,
+            152. + 75. * reach - 60. * (travel * 7.).sin() + 90. * retreat,
+        );
+        grip += (tip.x + 237. - grip) * 0.17;
+        if i == 52 {
+            sprite.animation.as_mut().unwrap().tap(now, tip);
+            mark = Some(Mark::water(tip, now));
+        }
+        if let Some(stroke) = &mut mark {
+            if i <= 147 {
+                stroke.extend(tip);
+            }
+            if i == 147 {
+                stroke.ended = Some(now);
+                sprite.animation.as_mut().unwrap().release(now);
+            }
+        }
+        let press = if i < 52 {
+            0.
+        } else {
+            0.82f32.powi((i - 147).max(0) * 2)
+        };
+        let pose = sprite.placement(720., hand, tip, grip, press, 0.51);
+        sprite.advance(now, 0., true, &pose, Some(&mut slide));
+        img.fill(tiny_skia::Color::TRANSPARENT);
+        if let Some(stroke) = &mark {
+            stroke.draw(&mut img.as_mut(), now);
+        }
+        sprite.draw_placed(&mut img.as_mut(), hand, pose);
+        assert!(
+            (0..6).any(|dy| img.pixel(tip.x as u32, tip.y as u32 + dy).unwrap().alpha() > 155),
+            "missed tip on frame {i}"
+        );
+        if let Some(dir) = &dir {
+            let mut view = slide.clone();
+            art::blit(&mut view.as_mut(), &img, tiny_skia::Transform::identity());
+            for px in view.data_mut().chunks_exact_mut(4) {
+                px.swap(0, 2);
+            }
+            view.save_png(std::path::PathBuf::from(dir).join(format!("water-{i:03}.png")))
+                .unwrap();
+        }
+    }
+    compare_cached_redraw("water");
+}
+
+#[test]
+#[ignore = "requires Direct3D 11 hardware"]
+fn water_tip_at_all_sizes() {
+    let hand = art::hands().iter().find(|h| h.id == "water").unwrap();
+    let mut sprite = Sprite::load(hand);
+    let start = Instant::now();
+    let mut img = Pixmap::new(680, 1080).unwrap();
+    for (i, size) in SIZES.iter().enumerate() {
+        let tip = Point::from_xy(104. + 185. * i as f32, 208.);
+        let now = start + Duration::from_millis(100 * i as u64 + 35);
+        let pose = sprite.placement(1080., hand, tip, tip.x + 415., 0., *size);
+        assert!(sprite.advance(now, 0., true, &pose, None));
+        sprite.draw_placed(&mut img.as_mut(), hand, pose);
+        assert!((0..5).any(|dy| img.pixel(tip.x as u32, tip.y as u32 + dy).unwrap().alpha() > 175));
+    }
+    if let Some(dir) = std::env::var_os("WATER_FRAMES") {
+        for px in img.data_mut().chunks_exact_mut(4) {
+            px.swap(0, 2);
+        }
+        img.save_png(std::path::PathBuf::from(dir).join("sizes.png"))
+            .unwrap();
+    }
+}
+
+#[test]
 fn lava_moves_at_rest_and_responds_immediately_to_a_tap() {
     let hand = art::hands().iter().find(|h| h.id == "lava").unwrap();
     let mut sprite = Sprite::load(hand);
@@ -27,8 +195,8 @@ fn lava_moves_at_rest_and_responds_immediately_to_a_tap() {
     let before = render(&mut sprite);
     let now = start + Duration::from_millis(700);
     let lava = sprite.animation.as_mut().unwrap();
-    assert!(lava.advance(now, 0., [0., 1.]).unwrap());
-    assert!(!lava.advance(now, 0., [0., 1.]).unwrap());
+    assert!(lava.advance(now, 0., [0., 1.], None).unwrap());
+    assert!(!lava.advance(now, 0., [0., 1.], None).unwrap());
     let moving = render(&mut sprite);
     let changed = |a: &Pixmap, b: &Pixmap| {
         a.data()
@@ -40,7 +208,7 @@ fn lava_moves_at_rest_and_responds_immediately_to_a_tap() {
     assert!(changed(&before, &moving) > 600);
     let lava = sprite.animation.as_mut().unwrap();
     lava.tap(now, Point::from_xy(150., 110.));
-    assert!(lava.advance(now, 0., [0., 1.]).unwrap());
+    assert!(lava.advance(now, 0., [0., 1.], None).unwrap());
     assert!(changed(&moving, &render(&mut sprite)) > 90);
 }
 
@@ -80,7 +248,7 @@ fn monster_tap_at_presentation_size() {
             if ms <= 5000 { 1. } else { 0. },
             SIZES[2],
         );
-        sprite.advance(now, 0., true, pose.up);
+        sprite.advance(now, 0., true, &pose, None);
         img.fill(tiny_skia::Color::TRANSPARENT);
         sprite.draw_placed(&mut img.as_mut(), hand, pose);
         assert!(img
@@ -134,7 +302,7 @@ fn monster_steam_rises_at_opposite_tilts() {
             0.82f32.powi(2 * (i - 196).max(0))
         };
         let pose = sprite.placement(680., hand, tip, grip, press, 0.57);
-        assert!(sprite.advance(now, 0., true, pose.up));
+        assert!(sprite.advance(now, 0., true, &pose, None));
         img.fill(tiny_skia::Color::TRANSPARENT);
         if let Some(mark) = &stroke {
             mark.draw(&mut img.as_mut(), now);
@@ -185,6 +353,99 @@ fn monster_steam_rises_at_opposite_tilts() {
     }
 }
 
+// Optional interactive integration check. A second, opaque test window
+// provides all pixels. No images from a live display are exported.
+#[test]
+#[ignore = "requires an interactive Windows desktop and Direct3D 11"]
+fn water_live_compositor() {
+    if std::env::var_os("TINYHAND_LIVE_CHECK").is_none() {
+        return;
+    }
+    use crate::water::Background;
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE},
+    };
+    let hand = art::hands().iter().find(|h| h.id == "water").unwrap();
+    let mut sprite = Sprite::load(hand);
+    let mut slide = sample_slide();
+    let area = tiny_skia::IntRect::from_xywh(0, 0, 320, 320).unwrap();
+    let mut pixels = vec![0u8; 320 * 320 * 4];
+    slide.read(
+        tiny_skia::IntRect::from_xywh(410, 180, 320, 320).unwrap(),
+        &mut pixels,
+    );
+    let rect = RECT {
+        left: 90,
+        top: 90,
+        right: 410,
+        bottom: 410,
+    };
+    unsafe {
+        crate::native::classes().unwrap();
+        let mut base = crate::native::Screen::new(rect).unwrap();
+        let mut overlay = crate::native::Screen::new(rect).unwrap();
+        base.canvas().data_mut().copy_from_slice(&pixels);
+        base.present(None).unwrap();
+        ShowWindow(base.hwnd, SW_SHOWNOACTIVATE);
+        std::thread::sleep(Duration::from_millis(120));
+        let mut recovered = vec![0; pixels.len()];
+        let mut errors = 0u64;
+        let mut samples = 0u64;
+        let mut lost = 0u64;
+        let mut worst = 0.;
+        let mut read = Duration::ZERO;
+        let mut ready = 0;
+        for k in 0..42 {
+            let now = Instant::now();
+            let tip = Point::from_xy(75. + (k as f32 * 0.21).sin() * 42., 33.);
+            let pose = sprite.placement(320., hand, tip, tip.x + 97., 0., 0.65);
+            assert!(sprite.advance(now, 0., true, &pose, Some(&mut overlay)));
+            let mut canvas = overlay.canvas();
+            canvas.fill(art::color(0, 1));
+            sprite.draw_placed(&mut canvas, hand, pose);
+            overlay.present(None).unwrap();
+            if k == 0 {
+                ShowWindow(overlay.hwnd, SW_SHOWNOACTIVATE);
+            }
+            std::thread::sleep(Duration::from_millis(if k == 0 { 100 } else { 16 }));
+            let clock = Instant::now();
+            if !overlay.read(area, &mut recovered) {
+                continue;
+            }
+            ready += 1;
+            read += clock.elapsed();
+            let canvas = overlay.canvas();
+            let mut err = 0;
+            let mut n = 0;
+            for ((bg, px), fg) in pixels
+                .chunks_exact(4)
+                .zip(recovered.chunks_exact(4))
+                .zip(canvas.as_ref().data().chunks_exact(4))
+            {
+                if !(75..216).contains(&fg[3]) {
+                    continue;
+                }
+                samples += 1;
+                if px[3] == 0 {
+                    lost += 1;
+                    continue;
+                }
+                n += 3;
+                for i in 0..3 {
+                    err += px[i].abs_diff(bg[i]) as u64;
+                }
+            }
+            worst = f64::max(worst, err as f64 / n as f64);
+            errors += err;
+        }
+        let mae = errors as f64 / (3 * (samples - lost)) as f64;
+        println!("Live desktop: {samples} samples, {lost} unavailable, average error {mae:.2}/255, worst frame {worst:.2}, read {:?}",read/ready);
+        println!("ready {ready}/42");
+        assert!(samples > 150000 && lost * 10 < samples && mae < 6.);
+    }
+}
+
 fn compare_cached_redraw(id: &str) {
     let hand = art::hands().iter().find(|h| h.id == id).unwrap();
     let mut sprite = Sprite::load(hand);
@@ -210,7 +471,12 @@ fn compare_cached_redraw(id: &str) {
     draw(&mut sprite, &mut cached);
     let animation = sprite.animation.as_mut().unwrap();
     animation
-        .advance(Instant::now() + Duration::from_millis(660), 0., [0., 1.])
+        .advance(
+            Instant::now() + Duration::from_millis(660),
+            0.,
+            [0., 1.],
+            None,
+        )
         .unwrap();
     let rect = animation.refresh(&mut cached.as_mut()).unwrap();
     assert!(rect.width() < 200 && rect.height() < 200);

@@ -3,13 +3,7 @@
 use glam::{vec3, Vec3};
 use std::f32::consts::{PI, TAU};
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Vertex {
-    pub position: [f32; 4],
-    pub normal: [f32; 4],
-    pub detail: [f32; 4],
-}
+use crate::gpu::Vertex;
 
 #[derive(Default)]
 pub struct Mesh {

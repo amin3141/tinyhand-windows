@@ -2,7 +2,7 @@
 
 A tiny hand on a stick for Windows 11. Point at a slide, tap a detail with a little thock, or draw an arrow during a screen share. The stick swings from below the screen, and the soft shadow pulls in when the fingertip presses down.
 
-**[Download the Windows 11 installer (.msi, x64)](https://github.com/amin3141/tinyhand-windows/releases/download/v0.3.2/TinyHand-0.3.2-x64.msi)** · [Portable executable](https://github.com/amin3141/tinyhand-windows/releases/latest/download/tinyhand-windows.exe)
+**[Download the Windows 11 installer (.msi, x64)](https://github.com/amin3141/tinyhand-windows/releases/download/v0.4.4/TinyHand-0.4.4-x64.msi)** · [Portable executable](https://github.com/amin3141/tinyhand-windows/releases/latest/download/tinyhand-windows.exe)
 
 ### Install and launch
 
@@ -33,6 +33,10 @@ winget install --id amin3141.TinyHand --exact --source winget
 
 ### Customize the pointer
 
+Choose **Water** under **Pointer style** to see ripples bend the desktop beneath the hand. Flick the pointer and stop to send a swell across the palm and around the fingers. Tap for a ripple or drag to leave a fading stroke. [Watch the nine-second Water demo](https://github.com/amin3141/tinyhand-windows/releases/download/v0.4.4/TinyHand-Water-0.4.4.mp4).
+
+While Water is visible, TinyHand samples a small rectangle of the desktop around the hand in memory. The app neither saves nor uploads these pixels. If the desktop sample is unavailable, the water remains translucent. Without Direct3D 11, TinyHand uses the original Water artwork.
+
 Choose **Monster** under **Pointer style** to try the 3D hand. Hold the left mouse button to curl the finger toward the screen and drag to draw with the tip of its amber claw. The other knuckles flex, vapor drifts toward you, and gnats scatter when you tap. The animation uses Direct3D 11. If the renderer is unavailable, TinyHand uses the original Monster artwork.
 
 Choose **Lava** under **Pointer style** to watch the magma move beneath the crust. Bubbles form and burst along the seams, even when you hold the pointer still. Tap to send a wave of heat down the finger and scatter sparks from the point of contact.
@@ -54,6 +58,8 @@ cargo test --release --locked
 ```
 
 On a Windows PC with Direct3D 11 hardware, run `cargo test --release --locked monster -- --include-ignored` to check the animated hand, nail position during a drag, and vapor at different angles.
+
+Run `cargo test --release --locked water -- --include-ignored` to check the water simulation and refraction on Direct3D 11 hardware. Set `$env:TINYHAND_LIVE_CHECK = '1'` beforehand to include the interactive compositor check. It briefly displays a synthetic test scene.
 
 The Windows smoke test launches the packaged executable on a separate desktop, exercises its message loop, and checks that it exits cleanly.
 

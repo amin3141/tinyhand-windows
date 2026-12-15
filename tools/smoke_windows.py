@@ -85,7 +85,7 @@ def smoke(exe, temp, style):
         xy = lambda x, y: (round(y) << 16) | (round(x) & 65535)
         check(post(window, 0x201, 1, xy(120, 120)))
         time.sleep(.13)
-        if style == 25:
+        if style in (25, 26):
             # Exercise a held stroke past the original timed tap and wait at rest.
             for i in range(1, 21):
                 check(post(window, 0x200, 1, xy(120 + i * 4, 120 + i * 2)))
@@ -146,7 +146,7 @@ def smoke(exe, temp, style):
 
 
 if __name__ == "__main__":
-    for style in (27, 25):  # Lava, Monster
+    for style in (27, 25, 26):  # Lava, Monster, Water
         with tempfile.TemporaryDirectory() as temp:
             smoke(Path(sys.argv[1]).resolve(), temp, style)
     print("Windows desktop smoke test passed.")

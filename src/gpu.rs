@@ -1,4 +1,3 @@
-use super::mesh::{Mesh, Vertex};
 use std::{
     mem::{size_of, size_of_val},
     slice,
@@ -20,9 +19,19 @@ pub const WIDTH: u32 = 784;
 pub const HEIGHT: u32 = 672;
 const FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Vertex {
+    pub position: [f32; 4],
+    pub normal: [f32; 4],
+    pub detail: [f32; 4],
+}
+
 pub struct Renderer {
     context: ID3D11DeviceContext,
     motion: ID3D11Buffer,
+    field: Option<(ID3D11Buffer, usize)>,
+    background: Option<(ID3D11Texture2D, (u32, u32))>,
     color: ID3D11Texture2D,
     target: ID3D11RenderTargetView,
     depth: ID3D11DepthStencilView,
@@ -30,12 +39,11 @@ pub struct Renderer {
     staging: ID3D11Texture2D,
     blend: ID3D11BlendState,
     read_depth: ID3D11DepthStencilState,
-    steam_start: u32,
+    translucent_start: u32,
     count: u32,
 }
 
-fn shader(entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
-    let source = include_bytes!("hand.hlsl");
+fn shader(source: &[u8], entry: PCSTR, target: PCSTR) -> Result<Vec<u8>> {
     let mut code = None;
     let mut log = None;
     unsafe {
@@ -122,7 +130,14 @@ fn texture(
 }
 
 impl Renderer {
-    pub fn new(mesh: &Mesh) -> Result<Self> {
+    pub fn new(
+        vertices: &[Vertex],
+        indices: &[u32],
+        translucent_start: u32,
+        source: &[u8],
+    ) -> Result<Self> {
+        let count = indices.len() as u32;
+        assert!(translucent_start <= count);
         // Private offscreen context. Input and the rest of the desktop overlay
         // continue to use Win32, independent of the selected 3D adapter.
         let mut device = None;
@@ -152,11 +167,11 @@ impl Renderer {
         )?;
         let resolved = texture(&device, FORMAT, 1, D3D11_BIND_FLAG(0), false)?;
         let staging = texture(&device, FORMAT, 1, D3D11_BIND_FLAG(0), true)?;
-        let vertices = buffer(&device, &mesh.vertices, D3D11_BIND_VERTEX_BUFFER)?;
-        let indices = buffer(&device, &mesh.indices, D3D11_BIND_INDEX_BUFFER)?;
+        let vertices = buffer(&device, vertices, D3D11_BIND_VERTEX_BUFFER)?;
+        let indices = buffer(&device, indices, D3D11_BIND_INDEX_BUFFER)?;
         let motion = buffer(&device, &[0f32; 8], D3D11_BIND_CONSTANT_BUFFER)?;
-        let vs = shader(s!("pose"), s!("vs_5_0"))?;
-        let ps = shader(s!("shade"), s!("ps_5_0"))?;
+        let vs = shader(source, s!("pose"), s!("vs_5_0"))?;
+        let ps = shader(source, s!("shade"), s!("ps_5_0"))?;
         let elements = [s!("POSITION"), s!("NORMAL"), s!("TEXCOORD")].map(|semantic| {
             D3D11_INPUT_ELEMENT_DESC {
                 SemanticName: semantic,
@@ -240,6 +255,8 @@ impl Renderer {
         Ok(Self {
             context,
             motion,
+            field: None,
+            background: None,
             color,
             target: target.unwrap(),
             depth: depth.unwrap(),
@@ -247,14 +264,66 @@ impl Renderer {
             staging,
             blend: blend.unwrap(),
             read_depth: read_depth.unwrap(),
-            steam_start: mesh.steam_start,
-            count: mesh.indices.len() as u32,
+            translucent_start,
+            count,
         })
     }
 
-    pub fn draw(&self, pose: [f32; 4], up: [f32; 2], image: &mut Pixmap) -> Result<()> {
+    // Optional second vertex constant buffer for a spatially varying field.
+    pub fn set_field(&mut self, data: &[[[f32; 4]; 2]]) -> Result<()> {
+        unsafe {
+            if let Some((field, len)) = &self.field {
+                assert_eq!(*len, data.len());
+                self.context
+                    .UpdateSubresource(field, 0, None, data.as_ptr().cast(), 0, 0);
+            } else {
+                let field = buffer(&self.context.GetDevice()?, data, D3D11_BIND_CONSTANT_BUFFER)?;
+                self.context
+                    .VSSetConstantBuffers(1, Some(&[Some(field.clone())]));
+                self.field = Some((field, data.len()));
+            }
+        }
+        Ok(())
+    }
+
+    // The Water shader reads a small BGRA patch in physical screen pixels.
+    pub fn set_background(&mut self, w: u32, h: u32, bytes: &[u8]) -> Result<()> {
+        assert_eq!(bytes.len(), (w * h * 4) as usize);
+        unsafe {
+            if self.background.as_ref().map(|(_, size)| *size) != Some((w, h)) {
+                let device = self.context.GetDevice()?;
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: w,
+                    Height: h,
+                    ArraySize: 1,
+                    MipLevels: 1,
+                    Format: FORMAT,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    Usage: D3D11_USAGE_DEFAULT,
+                    ..Default::default()
+                };
+                let mut tex = None;
+                device.CreateTexture2D(&desc, None, Some(&mut tex))?;
+                let tex = tex.unwrap();
+                let mut view = None;
+                device.CreateShaderResourceView(&tex, None, Some(&mut view))?;
+                self.context.PSSetShaderResources(0, Some(&[view]));
+                self.background = Some((tex, (w, h)));
+            }
+            let (texture, _) = self.background.as_ref().unwrap();
+            self.context
+                .UpdateSubresource(texture, 0, None, bytes.as_ptr().cast(), w * 4, 0);
+        }
+        Ok(())
+    }
+
+    pub fn draw(&self, pose: [f32; 4], orientation: [f32; 4], image: &mut Pixmap) -> Result<()> {
         let ctx = &self.context;
-        let constants = [pose, [up[0], up[1], 0., 0.]];
+        let constants = [pose, orientation];
         assert_eq!((image.width(), image.height()), (WIDTH, HEIGHT));
         unsafe {
             ctx.UpdateSubresource(&self.motion, 0, None, constants.as_ptr().cast(), 0, 0);
@@ -262,10 +331,16 @@ impl Renderer {
             ctx.ClearDepthStencilView(&self.depth, D3D11_CLEAR_DEPTH.0 as u32, 1., 0);
             ctx.OMSetBlendState(None, None, u32::MAX);
             ctx.OMSetDepthStencilState(None, 0);
-            ctx.DrawIndexed(self.steam_start, 0, 0);
-            ctx.OMSetBlendState(&self.blend, None, u32::MAX);
-            ctx.OMSetDepthStencilState(&self.read_depth, 0);
-            ctx.DrawIndexed(self.count - self.steam_start, self.steam_start, 0);
+            ctx.DrawIndexed(self.translucent_start, 0, 0);
+            if self.translucent_start < self.count {
+                ctx.OMSetBlendState(&self.blend, None, u32::MAX);
+                ctx.OMSetDepthStencilState(&self.read_depth, 0);
+                ctx.DrawIndexed(
+                    self.count - self.translucent_start,
+                    self.translucent_start,
+                    0,
+                );
+            }
             ctx.ResolveSubresource(&self.resolved, 0, &self.color, 0, FORMAT);
             ctx.CopyResource(&self.staging, &self.resolved);
             let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -281,5 +356,32 @@ impl Renderer {
             ctx.Unmap(&self.staging, 0);
         }
         Ok(())
+    }
+}
+
+// Sample the opaque silhouette, excluding haze, then soften the small mask.
+// The cast shadow follows the moving surface even on a light desktop.
+pub fn update_shadow(frame: &Pixmap, shadow: &mut Pixmap) {
+    shadow_mask(frame, shadow, 180, 2);
+}
+
+pub fn shadow_mask(frame: &Pixmap, shadow: &mut Pixmap, cutoff: u8, strength: u8) {
+    let w = shadow.width() as usize;
+    let h = shadow.height() as usize;
+    let mut mask = [0u8; (WIDTH * HEIGHT / 64) as usize];
+    for (i, alpha) in mask.iter_mut().enumerate() {
+        let x = (i % w) * 8 + 4;
+        let y = (i / w) * 8 + 4;
+        *alpha = u8::from(frame.data()[(y * WIDTH as usize + x) * 4 + 3] > cutoff);
+    }
+    for y in 2..h - 2 {
+        for x in 2..w - 2 {
+            let mut sum = 0;
+            for row in y - 2..=y + 2 {
+                let mid = row * w + x;
+                sum += mask[mid - 2..=mid + 2].iter().sum::<u8>();
+            }
+            shadow.data_mut()[(y * w + x) * 4 + 3] = sum * strength;
+        }
     }
 }

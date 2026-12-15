@@ -1,10 +1,12 @@
 use crate::art::{color, line};
+use crate::water::wake::Wake;
 use std::time::Instant;
 use tiny_skia::*;
 
 pub struct Mark {
     points: Vec<Point>,
     ink: u32,
+    wake: Option<Wake>,
     pub arrow: bool,
     pub ended: Option<Instant>,
 }
@@ -13,9 +15,21 @@ impl Mark {
         Self {
             points: vec![at],
             ink,
+            wake: None,
             arrow: false,
             ended: None,
         }
+    }
+    pub fn water(at: Point, now: Instant) -> Self {
+        Self {
+            wake: Some(Wake::new(now)),
+            ..Self::new(at, 0x1597e5)
+        }
+    }
+    pub fn animating(&self, now: Instant) -> bool {
+        self.wake
+            .as_ref()
+            .is_some_and(|w| w.active(now, self.ended))
     }
     pub fn extend(&mut self, pt: Point) {
         if self.tip() != pt {
@@ -31,7 +45,12 @@ impl Mark {
         })
     }
     pub fn draw(&self, canvas: &mut PixmapMut, now: Instant) {
-        if self.points.len() < 2 {
+        let width = (canvas.height() as f32 * 0.0055).max(3.);
+        let alpha = self.alpha(now);
+        if self.points.len() == 1 {
+            if let Some(wake) = &self.wake {
+                wake.ripple(canvas, self.points[0], width, now);
+            }
             return;
         }
         let start = self.points[0];
@@ -43,7 +62,6 @@ impl Mark {
         }
         let end = self.tip();
         b.line_to(end.x, end.y);
-        let width = (canvas.height() as f32 * 0.0055).max(3.);
         if self.arrow {
             let len = (width * 3.2).max(14.);
             let back = self
@@ -60,7 +78,10 @@ impl Mark {
             }
         }
         if let Some(path) = b.finish() {
-            let alpha = self.alpha(now);
+            if let Some(wake) = &self.wake {
+                wake.ribbon(canvas, &path, width, alpha, now, self.ended);
+                return;
+            }
             line(
                 canvas,
                 &path,

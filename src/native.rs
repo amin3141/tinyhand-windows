@@ -168,6 +168,8 @@ pub unsafe fn monitors() -> io::Result<Vec<RECT>> {
 }
 
 pub struct Screen {
+    lens: Option<Lens>,
+    request: Option<tiny_skia::IntRect>,
     pub hwnd: HWND,
     pub rect: RECT,
     dc: HDC,
@@ -208,6 +210,8 @@ impl Screen {
     }
     pub unsafe fn new(rect: RECT) -> io::Result<Self> {
         let mut s = Self {
+            lens: None,
+            request: None,
             hwnd: null_mut(),
             rect,
             dc: null_mut(),
@@ -268,7 +272,7 @@ impl Screen {
             unsafe { std::slice::from_raw_parts_mut(self.bits, w as usize * h as usize * 4) };
         PixmapMut::from_bytes(data, w, h).unwrap()
     }
-    pub unsafe fn present(&self, region: Option<tiny_skia::IntRect>) -> io::Result<()> {
+    pub unsafe fn present(&mut self, region: Option<tiny_skia::IntRect>) -> io::Result<()> {
         let dst = POINT {
             x: self.rect.left,
             y: self.rect.top,
@@ -304,6 +308,7 @@ impl Screen {
         if UpdateLayeredWindowIndirect(self.hwnd, &info) == 0 {
             Err(io::Error::last_os_error())
         } else {
+            self.request_background();
             Ok(())
         }
     }
@@ -326,6 +331,219 @@ impl Drop for Screen {
         }
     }
 }
+
+// Read only the rectangle used by the water lens. The desktop DC includes
+// layered windows, including our previous frame. Undo its premultiplied
+// source-over blend before uploading any pixels to the shader.
+fn recover_background(pixel: &mut [u8], overlay: &[u8]) {
+    let through = 255 - overlay[3] as i32;
+    if through < 32 {
+        pixel.fill(0);
+        return;
+    }
+    for c in 0..3 {
+        let delta = pixel[c] as i32 - overlay[c] as i32;
+        // A stale frame or occluding window can make inversion impossible.
+        if delta < -5 || delta > through + 5 {
+            pixel.fill(0);
+            return;
+        }
+        pixel[c] = ((delta * 255 + through / 2) / through).clamp(0, 255) as u8;
+    }
+    pixel[3] = 255;
+}
+
+fn read_patch(left: i32, top: i32, w: i32, h: i32, pixels: &mut [u8]) -> bool {
+    unsafe {
+        let dc = GetDC(null_mut());
+        if dc.is_null() {
+            return false;
+        }
+        let mem = CreateCompatibleDC(dc);
+        let bmp = CreateCompatibleBitmap(dc, w, h);
+        let mut ok = false;
+        if !mem.is_null() && !bmp.is_null() {
+            let old = SelectObject(mem, bmp);
+            let copied = BitBlt(mem, 0, 0, w, h, dc, left, top, SRCCOPY);
+            SelectObject(mem, old);
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..zeroed()
+                },
+                ..zeroed()
+            };
+            ok = copied != 0
+                && GetDIBits(
+                    mem,
+                    bmp,
+                    0,
+                    h as u32,
+                    pixels.as_mut_ptr().cast(),
+                    &mut info,
+                    DIB_RGB_COLORS,
+                ) == h;
+        }
+        if !bmp.is_null() {
+            DeleteObject(bmp);
+        }
+        if !mem.is_null() {
+            DeleteDC(mem);
+        }
+        ReleaseDC(null_mut(), dc);
+        ok
+    }
+}
+
+// Only one read may be in flight. Never queue stale desktop images or
+// block pointer input waiting for the Windows compositor.
+struct Patch {
+    area: tiny_skia::IntRect,
+    pixels: Vec<u8>,
+    time: std::time::Instant,
+}
+
+struct Lens {
+    requests: std::sync::mpsc::SyncSender<Patch>,
+    results: std::sync::mpsc::Receiver<Option<Patch>>,
+    latest: Option<Patch>,
+    busy: bool,
+}
+impl Lens {
+    fn new(left: i32, top: i32) -> Option<Self> {
+        let (requests, work) = std::sync::mpsc::sync_channel::<Patch>(1);
+        let (done, results) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("Water lens".into())
+            .spawn(move || {
+                while let Ok(mut patch) = work.recv() {
+                    let area = patch.area;
+                    let mut desktop = vec![0; patch.pixels.len()];
+                    let ok = read_patch(
+                        left + area.x(),
+                        top + area.y(),
+                        area.width() as i32,
+                        area.height() as i32,
+                        &mut desktop,
+                    );
+                    if ok {
+                        for (px, over) in desktop
+                            .chunks_exact_mut(4)
+                            .zip(patch.pixels.chunks_exact(4))
+                        {
+                            recover_background(px, over);
+                        }
+                        patch.pixels = desktop;
+                    }
+                    if done.send(ok.then_some(patch)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self {
+            requests,
+            results,
+            latest: None,
+            busy: false,
+        })
+    }
+
+    fn sample(&mut self, area: tiny_skia::IntRect, pixels: &mut [u8]) -> bool {
+        if let Ok(result) = self.results.try_recv() {
+            self.busy = false;
+            self.latest = result;
+        }
+        let Some(patch) = &self.latest else {
+            return false;
+        };
+        if patch.time.elapsed().as_millis() > 90 {
+            self.latest = None;
+            return false;
+        }
+        let Some(common) = patch.area.intersect(&area) else {
+            return false;
+        };
+        // Keep the sample anchored in screen coordinates as the hand moves.
+        pixels.fill(0);
+        let width = common.width() as usize * 4;
+        for y in common.top()..common.bottom() {
+            let offset = |r: tiny_skia::IntRect| {
+                ((y - r.top()) as usize * r.width() as usize + (common.left() - r.left()) as usize)
+                    * 4
+            };
+            let src = offset(patch.area);
+            let dst = offset(area);
+            pixels[dst..dst + width].copy_from_slice(&patch.pixels[src..src + width]);
+        }
+        true
+    }
+}
+
+impl Screen {
+    fn request_background(&mut self) {
+        let Some(area) = self.request.take() else {
+            self.lens = None;
+            return;
+        };
+        if self.lens.is_none() {
+            self.lens = Lens::new(self.rect.left, self.rect.top);
+        }
+        if self.lens.as_ref().is_none_or(|lens| lens.busy) {
+            return;
+        }
+        let Some(image) = self.canvas().as_ref().clone_rect(area) else {
+            return;
+        };
+        let lens = self.lens.as_mut().unwrap();
+        lens.busy = lens
+            .requests
+            .try_send(Patch {
+                area,
+                pixels: image.take(),
+                time: std::time::Instant::now(),
+            })
+            .is_ok();
+    }
+}
+
+impl crate::water::Background for Screen {
+    fn size(&self) -> (u32, u32) {
+        (self.w() as u32, self.h() as u32)
+    }
+    fn read(&mut self, area: tiny_skia::IntRect, pixels: &mut [u8]) -> bool {
+        if area.left() < 0
+            || area.top() < 0
+            || area.right() > self.w()
+            || area.bottom() > self.h()
+            || pixels.len() != area.width() as usize * area.height() as usize * 4
+        {
+            return false;
+        }
+        self.request = Some(area);
+        self.lens
+            .as_mut()
+            .is_some_and(|lens| lens.sample(area, pixels))
+    }
+}
+
+#[test]
+fn undo_overlay_without_feedback() {
+    let mut px = [65, 135, 185, 0];
+    recover_background(&mut px, &[40, 85, 110, 191]);
+    assert_eq!(px, [0, 0, 0, 0]); // exceeds the available direct transmission
+    let mut px = [65, 135, 170, 0];
+    recover_background(&mut px, &[40, 85, 110, 191]);
+    assert_eq!(px, [100, 199, 239, 255]);
+    recover_background(&mut px, &[100, 199, 239, 255]);
+    assert_eq!(px, [0; 4]); // opaque stick or toolbar
+}
+
 pub unsafe fn choose_png(hwnd: HWND) -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::UI::Controls::Dialogs::*;

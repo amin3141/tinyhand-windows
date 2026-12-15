@@ -94,7 +94,8 @@ impl Sprite {
         now: std::time::Instant,
         lean: f32,
         invalidate: bool,
-        up: [f32; 2],
+        pose: &Placement,
+        scene: Option<&mut dyn crate::water::Background>,
     ) -> bool {
         let Some(animation) = &mut self.animation else {
             return false;
@@ -102,7 +103,8 @@ impl Sprite {
         if invalidate {
             animation.invalidate();
         }
-        match animation.advance(now, lean, up) {
+        animation.track(now, pose.tip, pose.scale, pose.up);
+        match animation.advance(now, lean, pose.up, scene) {
             Ok(changed) => changed,
             Err(_) => {
                 // Keep pointing with the bundled sprite if the GPU is lost.
@@ -211,12 +213,8 @@ impl Sprite {
         let s = -neg_s;
         let base = Transform::from_row(c, s, -s, c, tip.x, tip.y);
         let relative = |x, y, sx, sy| base.pre_translate(x, y).pre_scale(sx, sy);
-        // Allow the Monster cuff to slide up the stick during a press.
-        let overlap = if self.animation.as_ref().is_some_and(Animation::casts_shadow) {
-            105.
-        } else {
-            0.
-        };
+        // Extend the stick inside moving cuffs so it remains attached.
+        let overlap = self.animation.as_ref().map_or(0., Animation::shaft_overlap);
         let wrist_y = (self.body[0].height() as f32 - 1. - hand.tip.y - overlap) * scale;
         let length = (axial - wrist_y).max(1.);
         let lift = h * 0.06 * (1. - 0.8 * press);

@@ -1,4 +1,4 @@
-mod gpu;
+use crate::gpu;
 mod mesh;
 
 use std::time::Instant;
@@ -19,11 +19,16 @@ pub struct Monster {
 impl Monster {
     pub fn new() -> Result<Self> {
         let mesh = mesh::Mesh::build();
-        let gpu = gpu::Renderer::new(&mesh)?;
+        let gpu = gpu::Renderer::new(
+            &mesh.vertices,
+            &mesh.indices,
+            mesh.steam_start,
+            include_bytes!("hand.hlsl"),
+        )?;
         let mut frame = Pixmap::new(gpu::WIDTH, gpu::HEIGHT).unwrap();
-        gpu.draw([0.; 4], [0., 1.], &mut frame)?;
+        gpu.draw([0.; 4], [0., 1., 0., 0.], &mut frame)?;
         let mut shadow = Pixmap::new(gpu::WIDTH / 8, gpu::HEIGHT / 8).unwrap();
-        update_shadow(&frame, &mut shadow);
+        gpu::update_shadow(&frame, &mut shadow);
         let start = Instant::now();
         Ok(Self {
             gpu,
@@ -81,33 +86,13 @@ impl Monster {
         self.last_frame = now;
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         self.yaw += (lean.clamp(-1., 1.) * 0.24 - self.yaw) * (1. - (-dt * 9.).exp());
-        self.gpu
-            .draw([t, curl, scatter, self.yaw], up, &mut self.frame)?;
-        update_shadow(&self.frame, &mut self.shadow);
+        self.gpu.draw(
+            [t, curl, scatter, self.yaw],
+            [up[0], up[1], 0., 0.],
+            &mut self.frame,
+        )?;
+        gpu::update_shadow(&self.frame, &mut self.shadow);
         Ok(true)
-    }
-}
-
-// Sample the opaque silhouette, excluding haze, then soften the small mask.
-// The cast shadow follows the animated claw even on a light desktop.
-fn update_shadow(frame: &Pixmap, shadow: &mut Pixmap) {
-    let w = shadow.width() as usize;
-    let h = shadow.height() as usize;
-    let mut mask = [0u8; (gpu::WIDTH * gpu::HEIGHT / 64) as usize];
-    for (i, alpha) in mask.iter_mut().enumerate() {
-        let x = (i % w) * 8 + 4;
-        let y = (i / w) * 8 + 4;
-        *alpha = u8::from(frame.data()[(y * gpu::WIDTH as usize + x) * 4 + 3] > 180);
-    }
-    for y in 2..h - 2 {
-        for x in 2..w - 2 {
-            let mut sum = 0;
-            for row in y - 2..=y + 2 {
-                let mid = row * w + x;
-                sum += mask[mid - 2..=mid + 2].iter().sum::<u8>();
-            }
-            shadow.data_mut()[(y * w + x) * 4 + 3] = sum * 2;
-        }
     }
 }
 

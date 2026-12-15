@@ -5,6 +5,7 @@ mod art;
 mod audio;
 mod dock;
 mod drawing;
+mod gpu;
 mod lava;
 mod library;
 mod monster;
@@ -12,6 +13,7 @@ mod native;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod water;
 
 use art::{Sprite, LASER};
 use audio::Audio;
@@ -230,10 +232,13 @@ impl App {
         self.dirty();
         self.command(id)
     }
-    fn ink(&self) -> u32 {
-        self.library
-            .get(self.prefs.style)
-            .map_or(0xff291f, |h| h.ink)
+    fn mark_at(&self, point: tiny_skia::Point) -> Mark {
+        let hand = self.library.get(self.prefs.style);
+        if hand.is_some_and(|h| h.id == "water") {
+            Mark::water(point, Instant::now())
+        } else {
+            Mark::new(point, hand.map_or(0xff291f, |h| h.ink))
+        }
     }
     unsafe fn down(&mut self, pt: POINT) -> io::Result<()> {
         let Some(i) = self.screens.iter().position(|s| s.contains(pt)) else {
@@ -282,8 +287,8 @@ impl App {
             animation.tap(Instant::now(), local);
         }
         SetCapture(hwnd);
-        let ink = self.ink();
-        self.screens[i].marks.push(Mark::new(local, ink));
+        let mark = self.mark_at(local);
+        self.screens[i].marks.push(mark);
         self.screens[i].dirty = true;
         self.drawing = Some(i);
         self.play();
@@ -299,8 +304,8 @@ impl App {
         let local = self.screens[i].local(pt);
         if self.drawing != Some(i) {
             self.finish_mark();
-            let ink = self.ink();
-            self.screens[i].marks.push(Mark::new(local, ink));
+            let mark = self.mark_at(local);
+            self.screens[i].marks.push(mark);
             self.drawing = Some(i);
         }
         if let Some(mark) = self.screens[i].marks.last_mut() {
@@ -366,14 +371,14 @@ impl App {
             } else {
                 s.grip += (goal - s.grip) * (1. - 0.92f32.powf(dt * 60.));
             }
-            let mut fading = false;
+            let mut ink_changed = false;
             s.marks.retain(|m| {
                 let a = m.alpha(now);
-                fading |= a < 1.;
+                ink_changed |= a < 1. || m.animating(now);
                 a > 0.
             });
             let redraw = s.dirty
-                || fading
+                || ink_changed
                 || s.last != target
                 || s.dock_open != show_dock
                 || settling
@@ -398,7 +403,7 @@ impl App {
                     .as_mut()
                     .zip(placement.as_ref())
                     .is_some_and(|(sprite, pose)| {
-                        sprite.advance(now, lean, redraw || show_dock, pose.up)
+                        sprite.advance(now, lean, redraw || show_dock, pose, Some(s))
                     });
             if !redraw && !animated {
                 continue;

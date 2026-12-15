@@ -43,6 +43,8 @@ The Windows smoke test launches the packaged executable on a separate desktop, e
 python tools/smoke_windows.py target/release/tinyhand-windows.exe
 ```
 
+To build the per-user MSI or test a local WinGet or Chocolatey installation, see the [Windows packaging guide](packaging/README.md).
+
 ### Credits and license
 
 This independent Rust port uses Kamran Ahmed’s original TinyHand artwork, tap sounds, and pointer geometry. The bundled sprites were prepared from upstream revision `69c5afc08f010a51f0b4154158d73f91d30508ae`. The import script preserves the hand artwork and prepares separate layers for the extensible rod and shadow. [Original TinyHand](https://github.com/nilbuild/tinyhand) · [Original demo](https://www.youtube.com/watch?v=5Z7rl13t7V4) · [MIT license](LICENSE)

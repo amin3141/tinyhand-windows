@@ -1,0 +1,5 @@
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\Invoke-TinyHandMsi.ps1"
+$code = Invoke-TinyHandMsi '/x @PRODUCT@ /qn /norestart'
+if ($code -notin 0, 1605, 1614, 3010) { throw "TinyHand MSI removal failed with exit code $code." }
+if ($code -eq 3010) { Set-PowerShellExitCode 3010 }

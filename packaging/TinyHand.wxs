@@ -1,0 +1,32 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="TinyHand for Windows" Manufacturer="amin3141" Version="$(var.Version)"
+           Language="1033" Scope="perUser" InstallerVersion="500"
+           ProductCode="$(var.ProductCode)" UpgradeCode="{B8DCC510-79EB-41D4-9309-A044C0859C0F}">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of TinyHand is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="TinyHandIcon" SourceFile="$(var.Root)\assets\tinyhand.ico" />
+    <Property Id="ARPPRODUCTICON" Value="TinyHandIcon" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/amin3141/tinyhand-windows/issues" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/amin3141/tinyhand-windows" />
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="TinyHand">
+          <Component Id="Application" Guid="{983D6221-1248-4E7E-94AB-C8C639FCE5F3}">
+            <File Id="TinyHandExe" Source="$(var.Exe)" Name="tinyhand-windows.exe" />
+            <File Id="LicenseFile" Source="$(var.Root)\LICENSE" Name="LICENSE.txt" />
+            <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="TinyHand"
+                      Description="Start or toggle the TinyHand presentation pointer"
+                      Target="[#TinyHandExe]" WorkingDirectory="INSTALLFOLDER" Icon="TinyHandIcon" />
+            <RemoveFolder Id="RemoveAppDirectory" Directory="INSTALLFOLDER" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\amin3141\TinyHand\Installer"
+                           Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="TinyHand" Title="TinyHand" Level="1">
+      <ComponentRef Id="Application" />
+    </Feature>
+  </Package>
+</Wix>

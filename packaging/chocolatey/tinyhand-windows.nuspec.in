@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>tinyhand-windows</id>
+    <version>@VERSION@</version>
+    <title>TinyHand for Windows</title>
+    <authors>amin3141, Kamran Ahmed</authors>
+    <projectUrl>https://github.com/amin3141/tinyhand-windows</projectUrl>
+    <packageSourceUrl>https://github.com/amin3141/tinyhand-windows/tree/main/packaging</packageSourceUrl>
+    <licenseUrl>https://github.com/amin3141/tinyhand-windows/blob/main/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <summary>A tiny hand on a stick for Windows presentations.</summary>
+    <description>Point, tap, draw and annotate during screen shares. Includes 36 hand styles, a laser and 15 tap sounds. Installs for the Windows account running Chocolatey and adds a Start menu shortcut.</description>
+    <tags>windows presentation pointer annotation tinyhand</tags>
+  </metadata>
+  <files>
+    <file src="tools\TinyHand-@VERSION@-x64.msi" target="tools" />
+    <file src="tools\*.ps1" target="tools" />
+    <file src="tools\*.txt" target="tools" />
+  </files>
+</package>
